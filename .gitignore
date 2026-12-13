@@ -1,0 +1,15 @@
+# ملفات مؤقتة ومخرجات ثقيلة
+*.mp4
+*.mp3
+*.wav
+*.m4a
+*.ass
+*.srt.bak
+__pycache__/
+*.pyc
+.venv/
+concat.txt
+*.log
+
+# استثناء: ملفات الشرح والقوالب
+!examples/*.txt
