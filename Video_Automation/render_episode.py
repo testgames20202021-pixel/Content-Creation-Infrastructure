@@ -9,6 +9,7 @@
 """
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,48 @@ def need_ffmpeg() -> None:
     for exe in ("ffmpeg", "ffprobe"):
         if shutil.which(exe) is None:
             sys.exit(f"مش لاقي {exe}. ثبّته الأول — شوف SETUP.md")
+
+
+def font_dirs() -> list:
+    dirs = [
+        Path.home() / ".fonts",
+        Path.home() / ".local/share/fonts",
+        Path("/usr/share/fonts"),
+        Path("/usr/local/share/fonts"),
+        Path.home() / "Library/Fonts",
+        Path("/Library/Fonts"),
+        Path("/System/Library/Fonts"),
+    ]
+    for env, sub in (("WINDIR", "Fonts"),
+                     ("LOCALAPPDATA", "Microsoft/Windows/Fonts")):
+        root = os.environ.get(env)
+        if root:
+            dirs.append(Path(root) / sub)
+    return dirs
+
+
+def font_available(name: str) -> bool:
+    """الخط العربي لازم يكون متثبت، وإلا الكابشن بيطلع مربعات من غير أي رسالة خطأ."""
+    want = "".join(name.lower().split())
+    if shutil.which("fc-list"):
+        try:
+            out = subprocess.run(["fc-list", ":", "family"], capture_output=True,
+                                 text=True, timeout=15).stdout
+            if want in "".join(out.lower().split()):
+                return True
+        except Exception:
+            pass
+    tokens = [t for t in name.lower().split() if len(t) > 2]
+    for d in font_dirs():
+        try:
+            for f in d.rglob("*"):
+                if f.suffix.lower() in {".ttf", ".otf", ".ttc"}:
+                    fn = f.name.lower().replace("-", "").replace("_", "").replace(" ", "")
+                    if all(t in fn for t in tokens):
+                        return True
+        except Exception:
+            continue
+    return False
 
 
 def duration_of(path: Path) -> float:
@@ -73,6 +116,7 @@ def main() -> None:
 
     workdir = media_dir
     total = duration_of(audio)
+    stage = audio.parent / "_stage_video.mp4"   # ملف وسيط، بيتشال في الآخر
 
     # 1) ملف الدمج
     lines = []
@@ -91,6 +135,13 @@ def main() -> None:
 
     # 2) الكابشن: نحوله لـ ass بمقاس الفيديو، وبعدين نحرقه
     vf_extra = ""
+    if a.srt and not font_available(a.font):
+        print(f"تحذير: الخط «{a.font}» مش متثبت على الجهاز.")
+        print("الكابشن هيطلع مربعات بدل الحروف العربي. نزّل الخط من:")
+        print("  https://fonts.google.com/noto/specimen/Noto+Naskh+Arabic")
+        print("وثبته (ويندوز: كليك يمين على ملف الخط -> Install)، أو شغّل بـ --font مع خط متثبت.")
+        print()
+
     if a.srt:
         src_srt = Path(a.srt).resolve()
         if not src_srt.is_file():
@@ -106,18 +157,36 @@ def main() -> None:
         )
         vf_extra = f",ass={ass.name}"
 
-    # 3) فلاتر الفيديو
-    vf = (
+    # 3) الفلاتر — ملاحظتين مهمتين:
+    # (أ) مفيش fps هنا. لو حطينا fps=30 قبل ass، فلتر الكابشن بيقعد يخزن
+    #     فريمات في الرام (جربنا: الذاكرة عدت 1.7 جيجا والبروسيس اتقتل).
+    # (ب) عشان كده بنعمل مرحلتين: الأول نحول الصور لفيديو 30 إطار/ثانية،
+    #     وبعدين نحرق الكابشن على الفيديو الجاهز. ده اللي بيخلي الذاكرة تفضل معقولة.
+    vf_base = (
         f"scale=1080:1920:force_original_aspect_ratio=decrease,"
         f"pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color={a.color},"
-        f"fps=30,format=yuv420p{vf_extra}"
+        f"fps=30,format=yuv420p"
     )
 
-    cmd = [
+    # المرحلة الأولى: الصور/الكليبات -> فيديو 1080×1920 بـ 30 إطار من غير صوت
+    cmd1 = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "warning",
         "-f", "concat", "-safe", "0", "-i", "concat.txt",
-        "-i", str(audio),
-        "-vf", vf,
+        "-vf", vf_base,
+        "-t", f"{total:.3f}",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+        "-pix_fmt", "yuv420p", "-an", str(stage),
+    ]
+    run(cmd1, workdir, a.dry_run)
+
+    # المرحلة التانية: حرق الكابشن + الصوت + التسوية
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "warning",
+        "-i", str(stage), "-i", str(audio),
+    ]
+    if vf_extra:
+        cmd += ["-vf", vf_extra.lstrip(","), "-filter_threads", "1"]
+    cmd += [
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
     ]
     if not a.no_loudnorm:
@@ -125,12 +194,16 @@ def main() -> None:
     out_path = Path(a.out)
     if not out_path.is_absolute():
         out_path = audio.parent / out_path   # الناتج جنب الصوت، مش جوه مجلد الصور
-    cmd += ["-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+    # -t مهم: الـ concat بيرمي آخر صورة لمدة زيادة، فالفيديو كان بيطلع أطول
+    # من الصوت (آخر الفيديو ساكت). بنقص على مدة الصوت.
+    cmd += ["-t", f"{total:.3f}",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
             "-shortest", "-movflags", "+faststart", str(out_path)]
 
     run(cmd, workdir, a.dry_run)
 
     if not a.dry_run:
+        stage.unlink(missing_ok=True)
         out = out_path
         print(f"\nتم: {out}")
         print(f"المدة: {duration_of(out):.2f} ثانية")

@@ -24,7 +24,7 @@
 ## 2. الخط بيشتغل إزاي (الترتيب)
 
 1. **فكرة + بحث** → `Scripts/` (ollama أو gpt-researcher)
-2. **سكربت 15–30 ثانية** → `Scripts/prompts/02_script.md`
+2. **سكربت 15–30 ثانية** (حوالي 25–48 كلمة) → `Scripts/prompts/02_script.md`
 3. **تقسيم مشاهد** → `Scripts/prompts/03_scenes.md`
 4. **صوت عربي** → `Audio/tts_edge.py`
 5. **تنظيف الصوت** → `Audio/clean_audio.sh`

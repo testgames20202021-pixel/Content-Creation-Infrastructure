@@ -11,6 +11,9 @@ voice="${VOICE:-salma}"
 cd "$root"
 [ -d "$dir" ] || { echo "مش لاقي المجلد: $dir"; exit 1; }
 [ -d "$dir/images" ] || { echo "مش لاقي مجلد الصور: $dir/images"; exit 1; }
+# prep_images.py بيحط الصور الجاهزة في images/ready — نستخدمها لو موجودة
+imgdir="$dir/images"
+[ -d "$dir/images/ready" ] && imgdir="$dir/images/ready"
 
 if [ "$mode" != "--render-only" ]; then
   [ -s "$dir/script.txt" ] || { echo "script.txt فاضي — اكتب السكربت الأول."; exit 1; }
@@ -22,7 +25,7 @@ if [ "$mode" != "--render-only" ]; then
   bash Audio/clean_audio.sh "$dir/voice.mp3" "$dir/voice_clean.wav"
 
   echo "== 3/3 الكابشن"
-  python3 Audio/transcribe.py "$dir/voice_clean.wav" -o "$dir/captions.srt"
+  python3 Audio/transcribe.py "$dir/voice_clean.wav" -s "$dir/script.txt" -o "$dir/captions.srt"
 else
   [ -f "$dir/voice_clean.wav" ] || { echo "مش لاقي $dir/voice_clean.wav"; exit 1; }
 fi
@@ -30,7 +33,7 @@ fi
 echo "== التركيب"
 python3 Video_Automation/render_episode.py \
   --audio "$dir/voice_clean.wav" \
-  --images "$dir/images" \
+  --images "$imgdir" \
   --srt "$dir/captions.srt" \
   --out final.mp4
 
